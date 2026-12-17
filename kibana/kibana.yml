@@ -1,0 +1,16 @@
+# Configuracion de Kibana (se monta dentro del contenedor)
+# Es TODO lo que Kibana necesita para "ver" a Elasticsearch.
+
+server.name: lab-kibana
+server.host: "0.0.0.0"          # escuchar en todas las interfaces del contenedor
+server.port: 5601
+
+# A que Elasticsearch conectarse. "elasticsearch" es el nombre del servicio en docker-compose.
+elasticsearch.hosts: ["http://elasticsearch:9200"]
+
+# En un entorno real (con seguridad activada) aca irian las credenciales, por ejemplo:
+# elasticsearch.username: "kibana_system"
+# elasticsearch.password: "..."
+# elasticsearch.ssl.certificateAuthorities: ["/ruta/ca.crt"]
+
+telemetry.optIn: false

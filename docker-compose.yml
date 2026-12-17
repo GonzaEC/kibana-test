@@ -1,0 +1,105 @@
+# Laboratorio "Kibana Hello World"
+# Levanta 1 nodo de Elasticsearch + Kibana en tu PC.
+#   Elasticsearch -> http://localhost:9200  (la base de datos / motor de busqueda)
+#   Kibana        -> http://localhost:5601  (la web donde se disenan y ven los reportes)
+#
+# Seguridad desactivada a proposito: es un lab local, no usar asi en produccion.
+
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: lab-elasticsearch
+    environment:
+      - discovery.type=single-node        # un solo nodo, sin cluster
+      - xpack.security.enabled=false      # sin usuario/clave ni HTTPS (solo para el lab)
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g         # memoria de Java (1 GB alcanza)
+    ports:
+      - "9200:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data   # los datos sobreviven a reinicios
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      retries: 30
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    container_name: lab-kibana
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "5601:5601"
+    volumes:
+      # Configuracion de Kibana: aca se le dice a que Elasticsearch conectarse
+      - ./kibana/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"]
+      interval: 10s
+      retries: 30
+
+  # ---------------------------------------------------------------------------
+  # Simulador de microservicios (carpeta simulador/)
+  # ---------------------------------------------------------------------------
+
+  # Corre una sola vez: crea los mappings, los Data Views y el dashboard.
+  simulador-setup:
+    image: python:3.12-slim
+    container_name: lab-simulador-setup
+    working_dir: /app
+    command: ["python", "-u", "setup.py"]
+    volumes:
+      - ./simulador:/app:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy
+
+  # Un worker por microservicio. Todos usan el mismo codigo (worker.py);
+  # la variable SERVICIO decide cual simulan.
+  worker-gateway: &worker
+    image: python:3.12-slim
+    container_name: lab-worker-gateway
+    working_dir: /app
+    command: ["python", "-u", "worker.py"]
+    restart: unless-stopped
+    volumes:
+      - ./simulador:/app:ro
+    environment:
+      SERVICIO: api-gateway
+      BACKFILL_MINUTOS: "60"   # al arrancar por primera vez genera 1 hora de historial
+    depends_on:
+      simulador-setup:
+        condition: service_completed_successfully
+
+  worker-pedidos:
+    <<: *worker
+    container_name: lab-worker-pedidos
+    environment:
+      SERVICIO: svc-pedidos
+      BACKFILL_MINUTOS: "60"
+
+  worker-pagos:
+    <<: *worker
+    container_name: lab-worker-pagos
+    environment:
+      SERVICIO: svc-pagos
+      BACKFILL_MINUTOS: "60"
+
+  worker-inventario:
+    <<: *worker
+    container_name: lab-worker-inventario
+    environment:
+      SERVICIO: svc-inventario
+      BACKFILL_MINUTOS: "60"
+
+  worker-notificaciones:
+    <<: *worker
+    container_name: lab-worker-notificaciones
+    environment:
+      SERVICIO: svc-notificaciones
+      BACKFILL_MINUTOS: "60"
+
+volumes:
+  es-data:
